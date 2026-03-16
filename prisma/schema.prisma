@@ -1,0 +1,532 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantState {
+  DRAFT
+  ACTIVE
+  GRACE
+  SUSPENDED
+  EXPIRED
+  ARCHIVED
+}
+
+enum AccountStatus {
+  INVITED
+  ACTIVE
+  INACTIVE
+  BLOCKED
+}
+
+enum OrgUnitStatus {
+  ACTIVE
+  INACTIVE
+  CLOSED
+  ARCHIVED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INACTIVE
+  ON_LEAVE
+  RETIRED
+  RELIEVED
+  EXTERNAL_TEMP
+}
+
+enum RoleStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum MovementEventType {
+  TRANSFER
+  RESIGNATION
+  RELIEVED
+  JOINED
+}
+
+model Tenant {
+  id            String           @id @default(cuid())
+  code          String           @unique
+  name          String
+  officialEmail String?
+  timezone      String?
+  logoUrl       String?
+  slogan        String?
+  state         TenantState      @default(DRAFT)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  subscriptions SubscriptionRecord[]
+  users         UserMaster[]
+  orgUnits      OrganizationUnit[]
+  auditLogs     AuditLog[]
+  policyFamilies PolicyFamily[]
+  policyVersions PolicyVersion[]
+  policyScopes   PolicyScope[]
+  policyBindings PolicyAchievementBinding[]
+  qualificationRules QualificationRule[]
+  benefitRules   BenefitRule[]
+  distributionRules DistributionRule[]
+  policyCapRules PolicyCapRule[]
+  policyRuns     PolicyEvaluationRun[]
+  policyOverrides PolicyOverrideRecord[]
+}
+
+model SubscriptionPlan {
+  id          String               @id @default(cuid())
+  code        String               @unique
+  name        String
+  entitlements PlanEntitlement[]
+  records      SubscriptionRecord[]
+}
+
+model SubscriptionRecord {
+  id           String   @id @default(cuid())
+  tenantId      String
+  planId        String
+  startsAt      DateTime
+  endsAt        DateTime
+  graceEndsAt   DateTime?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id])
+  plan          SubscriptionPlan @relation(fields: [planId], references: [id])
+}
+
+model PlanEntitlement {
+  id       String @id @default(cuid())
+  planId   String
+  module   String
+  limitKey String
+  limitVal Int
+
+  plan SubscriptionPlan @relation(fields: [planId], references: [id])
+}
+
+model AuthIdentity {
+  id           String        @id @default(cuid())
+  tenantId     String
+  userId       String
+  email        String
+  passwordHash String?
+  status       AccountStatus @default(INVITED)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id])
+  user   UserMaster @relation(fields: [userId], references: [id])
+
+  providerLinks AuthProviderLink[]
+  sessions      SessionRecord[]
+
+  @@unique([tenantId, email])
+}
+
+model AuthProviderLink {
+  id           String @id @default(cuid())
+  identityId   String
+  provider     String
+  providerSub  String
+  createdAt    DateTime @default(now())
+
+  identity AuthIdentity @relation(fields: [identityId], references: [id])
+
+  @@unique([provider, providerSub])
+}
+
+model AccountInvitation {
+  id         String   @id @default(cuid())
+  tenantId   String
+  userId     String
+  email      String
+  token      String   @unique
+  expiresAt  DateTime
+  acceptedAt DateTime?
+}
+
+model PasswordResetToken {
+  id         String   @id @default(cuid())
+  identityId String
+  token      String   @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+}
+
+model SessionRecord {
+  id         String   @id @default(cuid())
+  identityId String
+  sessionKey String   @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime @default(now())
+
+  identity AuthIdentity @relation(fields: [identityId], references: [id])
+}
+
+model OrganizationUnit {
+  id           String        @id @default(cuid())
+  tenantId      String
+  code          String
+  name          String
+  shortName     String?
+  unitType      String
+  status        OrgUnitStatus @default(ACTIVE)
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  location      String?
+  externalRef   String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  parentLinks OrganizationHierarchyLink[] @relation("ChildLinks")
+  childLinks  OrganizationHierarchyLink[] @relation("ParentLinks")
+
+  @@unique([tenantId, code])
+}
+
+model OrganizationHierarchyLink {
+  id           String   @id @default(cuid())
+  tenantId      String
+  parentUnitId  String
+  childUnitId   String
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+
+  parentUnit OrganizationUnit @relation("ParentLinks", fields: [parentUnitId], references: [id])
+  childUnit  OrganizationUnit @relation("ChildLinks", fields: [childUnitId], references: [id])
+
+  @@unique([tenantId, childUnitId, effectiveFrom])
+}
+
+model UserMaster {
+  id            String           @id @default(cuid())
+  tenantId      String
+  employeeId    String?
+  externalId    String?
+  fullName      String
+  officialEmail String
+  phone         String?
+  designation   String?
+  userType      String
+  status        MembershipStatus @default(ACTIVE)
+  startDate     DateTime
+  endDate       DateTime?
+  externalRef   String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  authIdentities AuthIdentity[]
+  memberships    UserUnitMembership[]
+  appointments   UserAppointment[]
+  roleAssignments UserRoleAssignment[]
+  movementEvents UserMovementEvent[]
+
+  @@unique([tenantId, officialEmail])
+  @@unique([tenantId, employeeId])
+}
+
+model UserUnitMembership {
+  id            String   @id @default(cuid())
+  tenantId      String
+  userId        String
+  orgUnitId     String
+  isPrimary     Boolean  @default(false)
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  createdAt     DateTime @default(now())
+
+  user    UserMaster       @relation(fields: [userId], references: [id])
+  orgUnit OrganizationUnit @relation(fields: [orgUnitId], references: [id])
+}
+
+model UserAppointment {
+  id            String   @id @default(cuid())
+  tenantId      String
+  userId        String
+  orgUnitId     String
+  title         String
+  isPrimary     Boolean  @default(false)
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  status        String
+
+  user    UserMaster       @relation(fields: [userId], references: [id])
+  orgUnit OrganizationUnit @relation(fields: [orgUnitId], references: [id])
+}
+
+
+model RoleMaster {
+  id            String      @id @default(cuid())
+  tenantId      String
+  roleCode      String
+  roleName      String
+  rankOrder     Int
+  isLeadership  Boolean     @default(false)
+  status        RoleStatus  @default(ACTIVE)
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+
+  @@unique([tenantId, roleCode])
+}
+
+model UnitTypeRolePolicy {
+  id               String @id @default(cuid())
+  tenantId         String
+  unitType         String
+  roleId           String
+  maxActiveHolders Int    @default(1)
+  isRequired       Boolean @default(false)
+
+  role RoleMaster @relation(fields: [roleId], references: [id])
+
+  @@unique([tenantId, unitType, roleId])
+}
+
+model UserRoleAssignment {
+  id            String   @id @default(cuid())
+  tenantId      String
+  userId        String
+  orgUnitId     String
+  roleId        String
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  status        String
+
+  role    RoleMaster       @relation(fields: [roleId], references: [id])
+  user    UserMaster       @relation(fields: [userId], references: [id])
+  orgUnit OrganizationUnit @relation(fields: [orgUnitId], references: [id])
+}
+
+model UserMovementEvent {
+  id            String            @id @default(cuid())
+  tenantId      String
+  userId        String
+  eventType     MovementEventType
+  fromOrgUnitId String?
+  toOrgUnitId   String?
+  effectiveDate DateTime
+  reasonCode    String?
+  remarks       String?
+  createdAt     DateTime          @default(now())
+
+  user UserMaster @relation(fields: [userId], references: [id])
+}
+
+
+
+enum PolicyVersionStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+  SUPERSEDED
+}
+
+enum QualificationOutcome {
+  QUALIFIED
+  PARTIALLY_QUALIFIED
+  REJECTED
+  MANUAL_REVIEW
+  HELD
+}
+
+enum BenefitType {
+  CASH
+  POINTS
+  LEAVE
+  APPRAISAL
+  BADGE
+  NON_FINANCIAL
+}
+
+enum PolicyBindingDuplicateBehavior {
+  BLOCK
+  HOLD
+  MANUAL_REVIEW
+}
+
+enum PolicyRuleSeverity {
+  ERROR
+  WARN
+}
+
+model PolicyFamily {
+  id          String   @id @default(cuid())
+  tenantId    String
+  code        String
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  versions PolicyVersion[]
+
+  @@unique([tenantId, code])
+}
+
+model PolicyVersion {
+  id                 String              @id @default(cuid())
+  tenantId           String
+  policyFamilyId     String
+  versionCode        String
+  versionName        String
+  effectiveFrom      DateTime
+  effectiveTo        DateTime?
+  status             PolicyVersionStatus @default(DRAFT)
+  precedencePriority Int?
+  activationDate     DateTime?
+  createdAt          DateTime            @default(now())
+
+  tenant   Tenant                   @relation(fields: [tenantId], references: [id])
+  family   PolicyFamily             @relation(fields: [policyFamilyId], references: [id])
+  scopes   PolicyScope[]
+  bindings PolicyAchievementBinding[]
+  runs     PolicyEvaluationRun[]
+
+  @@unique([tenantId, policyFamilyId, versionCode])
+}
+
+model PolicyScope {
+  id                  String @id @default(cuid())
+  tenantId            String
+  policyVersionId     String
+  campusUnitId        String?
+  schoolUnitId        String?
+  departmentUnitId    String?
+  employeeCategory    String?
+  designationCategory String?
+  roleCategory        String?
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  version PolicyVersion @relation(fields: [policyVersionId], references: [id])
+}
+
+model PolicyAchievementBinding {
+  id                        String                         @id @default(cuid())
+  tenantId                  String
+  policyVersionId           String
+  achievementType           String
+  governingDateField        String
+  qualificationRequired     Boolean                        @default(true)
+  benefitsEnabled           Boolean                        @default(true)
+  distributionEnabled       Boolean                        @default(false)
+  workflowEnabled           Boolean                        @default(false)
+  workflowTemplateId        String?
+  evidenceRequired          Boolean                        @default(false)
+  allowedEvidenceExtensions Json                           @default("[]")
+  resignationAchievementPolicy String                     @default("DISALLOW")
+  duplicatePolicyBehavior   PolicyBindingDuplicateBehavior @default(BLOCK)
+
+  tenant             Tenant               @relation(fields: [tenantId], references: [id])
+  version            PolicyVersion        @relation(fields: [policyVersionId], references: [id])
+  qualificationRules QualificationRule[]
+  benefitRules       BenefitRule[]
+  distributionRules  DistributionRule[]
+  capRules          PolicyCapRule[]
+
+  @@unique([tenantId, policyVersionId, achievementType])
+}
+
+model QualificationRule {
+  id             String              @id @default(cuid())
+  tenantId       String
+  policyBindingId String
+  ruleCode       String
+  ruleType       String
+  operator       String
+  parameter      String
+  severity       PolicyRuleSeverity
+  failureAction  QualificationOutcome
+  explanation    String
+
+  tenant  Tenant                   @relation(fields: [tenantId], references: [id])
+  binding PolicyAchievementBinding @relation(fields: [policyBindingId], references: [id])
+}
+
+model BenefitRule {
+  id              String      @id @default(cuid())
+  tenantId        String
+  policyBindingId String
+  benefitType     BenefitType
+  model           String
+  value           Decimal     @db.Decimal(14, 2)
+  tierKey         String?
+
+  tenant  Tenant                   @relation(fields: [tenantId], references: [id])
+  binding PolicyAchievementBinding @relation(fields: [policyBindingId], references: [id])
+}
+
+model DistributionRule {
+  id                         String  @id @default(cuid())
+  tenantId                   String
+  policyBindingId            String
+  model                      String
+  excludeExternalContributors Boolean @default(true)
+
+  tenant  Tenant                   @relation(fields: [tenantId], references: [id])
+  binding PolicyAchievementBinding @relation(fields: [policyBindingId], references: [id])
+}
+
+
+
+model PolicyCapRule {
+  id              String @id @default(cuid())
+  tenantId        String
+  policyBindingId String
+  capKey          String
+  threshold       Decimal @db.Decimal(14, 2)
+  actionOnBreach  String
+
+  tenant  Tenant                   @relation(fields: [tenantId], references: [id])
+  binding PolicyAchievementBinding @relation(fields: [policyBindingId], references: [id])
+}
+
+model PolicyEvaluationRun {
+  id                  String               @id @default(cuid())
+  tenantId            String
+  claimRef            String
+  policyVersionId     String
+  qualificationResult QualificationOutcome
+  policySnapshot      Json
+  trace               Json
+  createdAt           DateTime             @default(now())
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  version PolicyVersion @relation(fields: [policyVersionId], references: [id])
+
+  @@index([tenantId, claimRef])
+}
+
+model PolicyOverrideRecord {
+  id              String   @id @default(cuid())
+  tenantId        String
+  policyRunId     String
+  actorId         String
+  justification   String
+  originalOutcome String
+  overrideOutcome String
+  createdAt       DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  actorId   String?
+  entity    String
+  entityId  String
+  action    String
+  summary   String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+}

@@ -1,0 +1,14 @@
+{
+  "name": "researchbase-foundation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test:foundation": "npm run build && node dist/tests/integration-checks.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}
